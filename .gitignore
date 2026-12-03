@@ -1,0 +1,7 @@
+/tinyping
+/tests/test_network
+/tinyping_sweep.csv
+/results/
+__pycache__/
+*.py[cod]
+*.png
