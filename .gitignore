@@ -1,5 +1,6 @@
 /tinyping
 /tests/test_network
+*.o
 /tinyping_sweep.csv
 /results/
 __pycache__/
