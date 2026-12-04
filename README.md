@@ -1,9 +1,26 @@
 # tinyping
 
+[![C CI](https://github.com/oma452/tinyping/actions/workflows/ci.yml/badge.svg)](https://github.com/oma452/tinyping/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+
 `tinyping` is a small C11 TCP ping-pong benchmark for measuring message
 round-trip latency and application payload throughput between two processes.
 It is intended for systems-programming and distributed-systems experiments,
 not as a replacement for a production network benchmark suite.
+
+## Highlights
+
+- **What it does:** measures TCP round-trip latency (average, median, P95,
+  min, max) and payload throughput for messages from 1 byte to 1 MiB, and
+  compares Nagle's algorithm on and off (TCP_NODELAY).
+- **How it is built:** POSIX sockets with length-prefixed framing, handling of
+  partial sends and receives, one process per client with idle timeouts, and
+  monotonic-clock timing, in about 1,000 lines of dependency-free C11.
+- **How it is checked:** unit and end-to-end tests, AddressSanitizer and
+  UndefinedBehaviorSanitizer runs, and GitHub Actions CI on every push.
+- **What it found:** on an Intel i7-7700HQ under WSL2, the median loopback RTT
+  was about 0.075 ms, and TCP_NODELAY made no measurable difference for
+  request/response traffic (see [Measured results](#measured-results)).
 
 ## Motivation and objectives
 
@@ -277,6 +294,10 @@ Observations from this single run:
 - Support repeated result files and richer environment metadata.
 - Add concurrent-client experiments without changing the current baseline.
 - Compare TCP with other transports and integrate with external profiling tools.
+
+## License
+
+Released under the [MIT License](LICENSE).
 
 ## Acknowledgment
 
