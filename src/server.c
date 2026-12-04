@@ -13,42 +13,60 @@
 #include <unistd.h>
 
 static int
-serve_client(int client_fd)
+serve_client(int client_fd, int tcp_nodelay)
 {
+    unsigned char *frame = NULL;
+    size_t frame_capacity = 0;
+    int status = -1;
+
+    if (set_tcp_nodelay(client_fd, tcp_nodelay) != 0 ||
+        send_server_configuration(client_fd, tcp_nodelay) != 0) {
+        goto cleanup;
+    }
+
     for (;;) {
         uint32_t header;
         size_t message_size;
-        unsigned char *message;
+        size_t frame_size;
+        unsigned char *new_frame;
         int receive_result = recv_all(client_fd, &header, sizeof(header));
 
         if (receive_result == 1) {
-            return 0;
+            status = 0;
+            goto cleanup;
         }
         if (receive_result == -1) {
-            return -1;
+            goto cleanup;
         }
 
         message_size = decode_message_length(header);
-        if (message_size > SIZE_MAX - sizeof(header)) {
+        if (message_size == 0 || message_size > TINYPING_MAX_MESSAGE_SIZE) {
             errno = EMSGSIZE;
-            return -1;
+            goto cleanup;
         }
-        message = malloc(sizeof(header) + message_size);
-        if (message == NULL) {
-            return -1;
+        frame_size = sizeof(header) + message_size;
+        if (frame_size > frame_capacity) {
+            new_frame = realloc(frame, frame_size);
+            if (new_frame == NULL) {
+                goto cleanup;
+            }
+            frame = new_frame;
+            frame_capacity = frame_size;
         }
-        memcpy(message, &header, sizeof(header));
-        if (recv_all(client_fd, message + sizeof(header), message_size) != 0 ||
-            send_all(client_fd, message, sizeof(header) + message_size) != 0) {
-            free(message);
-            return -1;
+        memcpy(frame, &header, sizeof(header));
+        if (recv_all(client_fd, frame + sizeof(header), message_size) != 0 ||
+            send_all(client_fd, frame, frame_size) != 0) {
+            goto cleanup;
         }
-        free(message);
     }
+
+cleanup:
+    free(frame);
+    return status;
 }
 
 int
-server_run(const char *port)
+server_run(const char *port, int tcp_nodelay)
 {
     struct addrinfo hints = {0};
     struct addrinfo *addresses = NULL;
@@ -95,7 +113,8 @@ server_run(const char *port)
         return -1;
     }
 
-    printf("tinyping server listening on port %s\n", port);
+    printf("tinyping server listening on port %s (TCP_NODELAY %s)\n", port,
+           tcp_nodelay ? "enabled" : "disabled");
     fflush(stdout);
     for (;;) {
         int client_fd = accept(listen_fd, NULL, NULL);
@@ -110,7 +129,7 @@ server_run(const char *port)
 
         printf("client connected\n");
         fflush(stdout);
-        if (serve_client(client_fd) != 0) {
+        if (serve_client(client_fd, tcp_nodelay) != 0) {
             perror("server: client connection");
         } else {
             printf("client disconnected\n");

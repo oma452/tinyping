@@ -20,7 +20,10 @@ payload. The server reads each complete frame and echoes the header and payload.
 Length framing is necessary because TCP is a byte stream and does not preserve
 application message boundaries. Each response is checked against the sent
 message. Both endpoints use `send_all()` and `recv_all()` to handle short
-transfers and interrupted system calls.
+transfers and interrupted system calls. After accepting a connection, the
+server applies its configured TCP_NODELAY value and sends a small `TPNG`
+configuration greeting; the client applies its own setting before reading the
+greeting. Results therefore report the actual settings on both sockets.
 
 The client performs up to 100 warm-up exchanges (capped at the requested
 iteration count), then times each measured round trip with
@@ -62,6 +65,15 @@ Start the server in one terminal:
 ./tinyping server 5000
 ```
 
+Enable TCP_NODELAY on accepted server sockets with:
+
+```sh
+./tinyping server 5000 --nodelay
+```
+
+Server and client TCP_NODELAY are disabled by default, preserving the existing
+commands. The optional server setting is `--nodelay` or `--no-nodelay`.
+
 Run a client in another terminal:
 
 ```sh
@@ -69,24 +81,28 @@ Run a client in another terminal:
 ```
 
 The client arguments are host, port, message size in bytes, and measured
-iterations. Message sizes must be between 1 byte and `UINT32_MAX`; the sweep
-uses powers of two from 1 byte through 1 MiB. The server accepts a single
-numeric port from 1 through 65535.
+iterations. Message sizes must be between 1 byte and 16 MiB; the server rejects
+zero-length and larger incoming frames. The sweep uses powers of two from
+1 byte through 1 MiB. The server accepts a single numeric port from 1 through
+65535.
 
 ### TCP_NODELAY experiment
 
-`TCP_NODELAY` is disabled by default on the client socket. Compare the default
-with Nagle's algorithm bypassed by running equivalent trials with
-`--no-nodelay` and `--nodelay`:
+`TCP_NODELAY` is disabled by default on both endpoints. Client and server
+settings are independently configurable. Compare the client setting with
+Nagle's algorithm bypassed:
 
 ```sh
+./tinyping server 5000 --no-nodelay
 ./tinyping client localhost 5000 1 10000 --no-nodelay
+./tinyping server 5000 --nodelay
 ./tinyping client localhost 5000 1 10000 --nodelay
 ```
 
-The selected client setting is printed in the results. The server socket uses
-the operating system default. For meaningful comparisons, keep the host,
-message size, iteration count, and system load consistent.
+The benchmark output shows both endpoint settings, and the server greeting
+lets the client record the server setting in results. For meaningful
+comparisons, change one endpoint setting at a time and keep host, message size,
+iteration count, and system load consistent.
 
 ### Benchmark sweep and CSV
 
@@ -100,11 +116,15 @@ Choose the iteration count, TCP_NODELAY setting, and output CSV path
 optionally:
 
 ```sh
-./tinyping client localhost 5000 sweep 5000 --nodelay results/sweep.csv
+./tinyping client localhost 5000 sweep 5000 --nodelay --csv results/sweep.csv
 ```
 
-The output file is overwritten. It contains one row for each of the 21 message
-sizes and these columns:
+Use `--csv <path>` to specify an output path without an iteration argument.
+When using the legacy positional CSV-path form, provide the iteration count
+first. Invalid iteration arguments are rejected, not treated as filenames.
+Conflicting or duplicate TCP_NODELAY options are rejected. The output file is
+overwritten and contains one row for each of the 21 message sizes and these
+columns:
 
 | Column | Meaning |
 | --- | --- |
@@ -115,7 +135,8 @@ sizes and these columns:
 | `p95_rtt_ms` | Nearest-rank 95th percentile round-trip time |
 | `min_rtt_ms`, `max_rtt_ms` | Minimum and maximum round-trip time |
 | `throughput_mb_s` | Bidirectional application payload throughput in decimal MB/s |
-| `tcp_nodelay` | `true` when enabled on the client socket, otherwise `false` |
+| `client_tcp_nodelay` | `true` when enabled on the client socket |
+| `server_tcp_nodelay` | `true` when enabled on the accepted server socket |
 
 Generate plots after installing pandas and matplotlib:
 
@@ -137,7 +158,8 @@ prefix can be supplied with `--output-prefix`.
 - **Average:** arithmetic mean of the measured RTT samples.
 - **Median:** middle RTT sample, or the mean of the two middle samples for an
   even-sized sample set.
-- **P95:** nearest-rank 95th percentile of the measured RTT samples.
+- **P95:** nearest-rank 95th percentile of the measured RTT samples: sort the
+  samples and select one-based rank `ceil(0.95 * iterations)`.
 - **Throughput:** `2 * message_size_bytes * iterations / measured_elapsed_seconds`
   divided by 1,000,000. It counts application payload in both directions,
   excludes frame headers and warm-up traffic, and uses decimal MB/s. The
@@ -162,6 +184,10 @@ The client times complete request/response exchanges, including the framed
 protocol and userspace socket calls. Throughput is application payload
 throughput rather than wire throughput. The benchmark is single-client and
 single-threaded; it does not measure concurrent-client scaling.
+One-way latency is estimated as half the RTT and assumes a symmetric path;
+asymmetric forward and return paths make this estimate inaccurate. The client
+and server must use compatible tinyping versions because the server sends the
+endpoint-settings greeting before the framed echo exchanges.
 
 ## Tests and memory safety
 
@@ -172,13 +198,18 @@ make sanitize
 
 The test target exercises multi-megabyte partial transfers, clean and truncated
 disconnect detection, invalid arguments and ports, refused connections, one-byte
-and 1 MiB messages, multiple iterations, and a complete CSV sweep. The sanitizer
-target rebuilds and runs the same tests with AddressSanitizer and
-UndefinedBehaviorSanitizer. If installed, Valgrind can also be used:
+and 1 MiB messages, oversized-frame rejection, endpoint setting handshakes,
+invalid and conflicting sweep options, multiple iterations, and a complete CSV
+sweep. The sanitizer target rebuilds and runs the same tests with
+AddressSanitizer and UndefinedBehaviorSanitizer. If installed, Valgrind can also
+be used:
 
 ```sh
 valgrind --leak-check=full --error-exitcode=1 ./tinyping client localhost 5000 64 100
 ```
+
+GitHub Actions runs a Linux/GCC build with the project's warning flags,
+`make test`, and the sanitizer target on pushes and pull requests.
 
 ## Verified localhost results
 
@@ -206,8 +237,6 @@ settings on loopback only. They do not provide a remote-network comparison.
 
 ## Future improvements
 
-- Add an optional server-side TCP_NODELAY setting and record both endpoint
-  settings.
 - Support repeated result files and richer environment metadata.
 - Add concurrent-client experiments without changing the current baseline.
 - Compare TCP with other transports and integrate with external profiling tools.

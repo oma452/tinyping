@@ -103,6 +103,39 @@ set_tcp_nodelay(int fd, int enabled)
     return setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &value, sizeof(value));
 }
 
+int
+send_server_configuration(int fd, int tcp_nodelay)
+{
+    const unsigned char greeting[] = {
+        'T', 'P', 'N', 'G', (unsigned char)(tcp_nodelay != 0)
+    };
+
+    return send_all(fd, greeting, sizeof(greeting));
+}
+
+int
+receive_server_configuration(int fd, int *tcp_nodelay)
+{
+    unsigned char greeting[5];
+    int result;
+
+    result = recv_all(fd, greeting, sizeof(greeting));
+    if (result != 0) {
+        if (result == 1) {
+            errno = ECONNRESET;
+        }
+        return -1;
+    }
+    if (greeting[0] != 'T' || greeting[1] != 'P' || greeting[2] != 'N' ||
+        greeting[3] != 'G' || greeting[4] > 1) {
+        errno = EPROTO;
+        return -1;
+    }
+
+    *tcp_nodelay = greeting[4];
+    return 0;
+}
+
 uint32_t
 encode_message_length(size_t length)
 {

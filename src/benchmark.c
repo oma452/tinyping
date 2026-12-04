@@ -48,7 +48,8 @@ exchange_message(int fd, const unsigned char *request_frame,
 
 int
 run_benchmark(int fd, size_t message_size, size_t iterations,
-              int tcp_nodelay, benchmark_result_t *result)
+              int client_tcp_nodelay, int server_tcp_nodelay,
+              benchmark_result_t *result)
 {
     unsigned char *message = NULL;
     unsigned char *response = NULL;
@@ -63,7 +64,8 @@ run_benchmark(int fd, size_t message_size, size_t iterations,
     size_t p95_index;
     int status = -1;
 
-    if (message_size == 0 || message_size > UINT32_MAX || iterations == 0 ||
+    if (message_size == 0 || message_size > TINYPING_MAX_MESSAGE_SIZE ||
+        iterations == 0 ||
         message_size > SIZE_MAX - FRAME_HEADER_SIZE || result == NULL ||
         iterations > SIZE_MAX / sizeof(*round_trip_times)) {
         errno = EINVAL;
@@ -130,7 +132,8 @@ run_benchmark(int fd, size_t message_size, size_t iterations,
 
     result->message_size = message_size;
     result->iterations = iterations;
-    result->tcp_nodelay = tcp_nodelay;
+    result->client_tcp_nodelay = client_tcp_nodelay;
+    result->server_tcp_nodelay = server_tcp_nodelay;
     result->average_rtt_ms =
         (double)(latency_sum / iterations / 1000000.0L);
     if (iterations % 2 == 0) {
@@ -142,8 +145,7 @@ run_benchmark(int fd, size_t message_size, size_t iterations,
         result->median_rtt_ms =
             (double)round_trip_times[iterations / 2] / 1000000.0;
     }
-    p95_index =
-        (size_t)((95.0L * iterations + 99.0L) / 100.0L) - 1;
+    p95_index = iterations - iterations / 20U - 1U;
     result->p95_rtt_ms =
         (double)round_trip_times[p95_index] / 1000000.0;
     result->minimum_rtt_ms =
@@ -169,8 +171,10 @@ print_benchmark_result(const benchmark_result_t *result)
 {
     printf("Message size:          %zu bytes\n", result->message_size);
     printf("Iterations:             %zu (plus warm-up)\n", result->iterations);
-    printf("TCP_NODELAY:            %s\n",
-           result->tcp_nodelay ? "enabled" : "disabled");
+    printf("Client TCP_NODELAY:     %s\n",
+           result->client_tcp_nodelay ? "enabled" : "disabled");
+    printf("Server TCP_NODELAY:     %s\n",
+           result->server_tcp_nodelay ? "enabled" : "disabled");
     printf("Average RTT:            %.6f ms\n", result->average_rtt_ms);
     printf("Estimated one-way avg:  %.6f ms (average RTT / 2)\n",
            result->average_rtt_ms / 2.0);
