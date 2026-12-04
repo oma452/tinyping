@@ -3,9 +3,17 @@
 
 #include <stddef.h>
 
-int client_run(const char *host, const char *port, size_t message_size,
-               size_t iterations, int tcp_nodelay);
-int client_sweep(const char *host, const char *port, size_t iterations,
-                 int tcp_nodelay, const char *csv_path);
+typedef struct {
+    size_t message_size;  /* ignored by client_sweep */
+    size_t iterations;
+    int tcp_nodelay;
+    int split_writes;     /* send header and payload in separate writes */
+    const char *csv_path; /* NULL: no CSV for a single run */
+} client_options_t;
+
+int client_run(const char *host, const char *port,
+               const client_options_t *options);
+int client_sweep(const char *host, const char *port,
+                 const client_options_t *options);
 
 #endif
