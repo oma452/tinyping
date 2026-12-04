@@ -280,6 +280,7 @@ Observations from this single run:
 
 ## Acknowledgment
 
-GitHub Copilot assisted with the design, implementation, tests, and
-documentation of this project. The code and measurements should be reviewed
-and independently validated before use in research.
+tinyping was designed and built by Omar Shibl, who also wrote the tests and
+ran the benchmarks. GitHub Copilot and Claude (Anthropic) assisted with parts
+of the implementation, testing, and documentation. The code and measurements
+should be reviewed and independently validated before use in research.
