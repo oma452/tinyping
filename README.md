@@ -182,21 +182,27 @@ valgrind --leak-check=full --error-exitcode=1 ./tinyping client localhost 5000 6
 
 ## Verified localhost results
 
-Measured on 2026-12-03 in the available Linux container. These are illustrative
+Measured on 2026-12-04 in the available Linux container. These are illustrative
 observations from this environment, not portable performance claims.
 
-| Environment/configuration | Message size | Iterations | Average RTT | Median RTT | P95 RTT | Min RTT | Max RTT | Throughput |
+| TCP_NODELAY | Message size | Iterations | Average RTT | Median RTT | P95 RTT | Min RTT | Max RTT | Throughput |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| Loopback, TCP_NODELAY enabled | 64 B | 10,000 | 0.027665 ms | 0.027201 ms | 0.036214 ms | 0.014682 ms | 0.478101 ms | 4.621084 MB/s |
-| Loopback sweep, TCP_NODELAY disabled | 1 B | 100 | 0.019424 ms | 0.015133 ms | 0.047040 ms | 0.014932 ms | 0.074611 ms | 0.102826 MB/s |
-| Loopback sweep, TCP_NODELAY disabled | 1 MiB | 100 | 0.641414 ms | 0.612101 ms | 0.710758 ms | 0.336071 ms | 2.469706 ms | 3269.397165 MB/s |
+| Disabled | 1 B | 20,000 | 0.026548 ms | 0.027060 ms | 0.035523 ms | 0.014651 ms | 1.656285 ms | 0.075237 MB/s |
+| Enabled | 1 B | 20,000 | 0.028349 ms | 0.028242 ms | 0.037085 ms | 0.014662 ms | 1.891535 ms | 0.070459 MB/s |
+| Disabled | 64 B | 20,000 | 0.037042 ms | 0.035793 ms | 0.037767 ms | 0.025838 ms | 2.332151 ms | 3.452332 MB/s |
+| Enabled | 64 B | 20,000 | 0.035015 ms | 0.035232 ms | 0.036885 ms | 0.013710 ms | 0.589477 ms | 3.651854 MB/s |
 
-The sweep tested powers of two from 1 byte to 1 MiB, with 100 measured
-iterations per size and up to 100 warm-up exchanges per size. The single-size
-run used 10,000 measured iterations and TCP_NODELAY enabled. The environment
-reported Linux 6.12.115, x86_64, GCC 13.3.0, an AMD EPYC 9V74 CPU model, and
-two online processors. Plot generation was not run because pandas is not
-installed in the environment.
+A separate sweep tested powers of two from 1 byte to 1 MiB, with 250 measured
+iterations per size and up to 100 warm-up exchanges per size. It measured
+0.036832 ms average RTT at 1 byte and 0.636806 ms at 1 MiB with TCP_NODELAY
+disabled. The environment reported Linux 6.12.115, x86_64, GCC 13.3.0, an AMD
+EPYC 9V74 CPU model, and two online processors. The latency and throughput plots
+were generated from this sweep as `results/localhost_latency.png` and
+`results/localhost_throughput.png`; generated result files are excluded from
+version control.
+
+No separate remote host was available, so these runs compare TCP_NODELAY
+settings on loopback only. They do not provide a remote-network comparison.
 
 ## Future improvements
 
