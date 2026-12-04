@@ -276,6 +276,19 @@ iterations per run, loopback, client and server on the same machine).
 | Enabled | 1 B | 20,000 | 0.093375 ms | 0.078928 ms | 0.157657 ms | 0.049205 ms | 12.002762 ms | 0.021402 MB/s |
 | Enabled | 64 B | 20,000 | 0.088464 ms | 0.075943 ms | 0.156299 ms | 0.045689 ms | 0.629333 ms | 1.445737 MB/s |
 
+A full sweep from 1 byte to 1 MiB (1,000 iterations per size, both endpoints
+set the same way) gives this picture. The raw data is in
+[`docs/data/`](docs/data/).
+
+![Round-trip latency and throughput against message size, TCP_NODELAY off and on](docs/tinyping_sweep.png)
+
+- **Latency-bound up to about 4 KiB:** the median RTT stays near 0.074 ms
+  from 1 byte to 4 KiB, so fixed per-exchange costs dominate.
+- **Bandwidth-bound for large messages:** the median RTT rises to about
+  0.65 ms at 1 MiB, and throughput levels off at roughly 3,300 to 3,500 MB/s
+  around 512 KiB, dipping slightly at 1 MiB.
+- **TCP_NODELAY:** the two curves overlap across every size.
+
 Observations from this single run:
 
 - Medians differ by less than 2 µs between TCP_NODELAY settings. That fits
