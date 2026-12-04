@@ -7,6 +7,8 @@ cd "$root_dir"
 port=$((30000 + ($$ % 20000)))
 server_log=$(mktemp)
 invalid_csv_path="${TMPDIR:-/tmp}/tinyping-invalid-iterations-$$"
+kept_csv_path="${TMPDIR:-/tmp}/tinyping-kept-$$.csv"
+client_log=$(mktemp)
 server_pid=
 
 stop_server() {
@@ -19,7 +21,8 @@ stop_server() {
 
 cleanup() {
     stop_server
-    rm -f "$server_log" tinyping_sweep.csv "$invalid_csv_path"
+    rm -f "$server_log" "$client_log" tinyping_sweep.csv "$invalid_csv_path" \
+        "$kept_csv_path"
 }
 trap cleanup EXIT HUP INT TERM
 
@@ -76,6 +79,63 @@ if ./tinyping client 127.0.0.1 "$port" sweep 10 --csv --nodelay \
 fi
 if ./tinyping client 127.0.0.1 "$port" 16777217 1 2>/dev/null; then
     echo "message above the maximum unexpectedly succeeded" >&2
+    exit 1
+fi
+
+# A sweep against an unreachable server must not overwrite earlier results.
+echo "earlier,results" >"$kept_csv_path"
+if ./tinyping client 127.0.0.1 "$port" sweep 1 --csv "$kept_csv_path" \
+    2>/dev/null; then
+    echo "sweep to unavailable server unexpectedly succeeded" >&2
+    exit 1
+fi
+if [ "$(cat "$kept_csv_path")" != "earlier,results" ]; then
+    echo "failed sweep overwrote an existing CSV" >&2
+    exit 1
+fi
+
+# Unresolvable hosts should report the resolver error.
+if ./tinyping client host.invalid "$port" 1 1 2>"$client_log"; then
+    echo "unresolvable host unexpectedly succeeded" >&2
+    exit 1
+fi
+if ! grep -q "cannot resolve host.invalid" "$client_log" ||
+    grep -q "Invalid argument" "$client_log"; then
+    cat "$client_log" >&2
+    echo "unresolvable host was not reported clearly" >&2
+    exit 1
+fi
+
+# A server that closes cleanly mid-benchmark must be reported as a reset,
+# not as "Success" from a stale errno.
+python3 - "$port" <<'PY2' &
+import socket
+import sys
+
+with socket.socket() as listener:
+    listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    listener.bind(("127.0.0.1", int(sys.argv[1])))
+    listener.listen(1)
+    connection, _ = listener.accept()
+    with connection:
+        connection.sendall(b"TPNG\x00")
+        connection.recv(64)
+PY2
+fake_pid=$!
+attempt=0
+until ./tinyping client 127.0.0.1 "$port" 8 5 >/dev/null 2>"$client_log" ||
+    ! grep -q "Connection refused" "$client_log"; do
+    attempt=$((attempt + 1))
+    if [ "$attempt" -ge 50 ]; then
+        echo "closing test server did not start" >&2
+        exit 1
+    fi
+    sleep 0.1
+done
+wait "$fake_pid" || true
+if ! grep -q "Connection reset" "$client_log"; then
+    cat "$client_log" >&2
+    echo "early server close was not reported as a reset" >&2
     exit 1
 fi
 

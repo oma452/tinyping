@@ -5,6 +5,7 @@
 #include <netinet/in.h>
 #include <netinet/tcp.h>
 #include <stdint.h>
+#include <stdio.h>
 #include <sys/socket.h>
 #include <unistd.h>
 
@@ -69,8 +70,9 @@ connect_to_host(const char *host, const char *port)
     hints.ai_socktype = SOCK_STREAM;
     lookup_result = getaddrinfo(host, port, &hints, &addresses);
     if (lookup_result != 0) {
-        errno = EINVAL;
-        return -1;
+        fprintf(stderr, "cannot resolve %s:%s: %s\n", host, port,
+                gai_strerror(lookup_result));
+        return TINYPING_RESOLVE_FAILED;
     }
 
     for (address = addresses; address != NULL; address = address->ai_next) {

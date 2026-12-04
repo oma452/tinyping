@@ -13,6 +13,27 @@
 #include <unistd.h>
 
 static int
+accept_error_is_transient(int error)
+{
+    /* A client can abort between the handshake and accept(); Linux also
+     * reports some pending network errors through accept(). None of these
+     * mean the listening socket is broken. */
+    switch (error) {
+    case EINTR:
+    case ECONNABORTED:
+    case EPROTO:
+    case ENETDOWN:
+    case ENETUNREACH:
+    case EHOSTUNREACH:
+    case ENOPROTOOPT:
+    case EOPNOTSUPP:
+        return 1;
+    default:
+        return 0;
+    }
+}
+
+static int
 serve_client(int client_fd, int tcp_nodelay)
 {
     unsigned char *frame = NULL;
@@ -119,7 +140,7 @@ server_run(const char *port, int tcp_nodelay)
     for (;;) {
         int client_fd = accept(listen_fd, NULL, NULL);
         if (client_fd < 0) {
-            if (errno == EINTR) {
+            if (accept_error_is_transient(errno)) {
                 continue;
             }
             perror("server: accept");
