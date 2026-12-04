@@ -9,8 +9,14 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <signal.h>
 #include <sys/socket.h>
+#include <sys/time.h>
 #include <unistd.h>
+
+/* Drop a client that sends or reads nothing for this long, so an idle or
+ * stuck connection cannot hold server resources forever. */
+#define CLIENT_IDLE_TIMEOUT_SECONDS 60
 
 static int
 accept_error_is_transient(int error)
@@ -40,7 +46,13 @@ serve_client(int client_fd, int tcp_nodelay)
     size_t frame_capacity = 0;
     int status = -1;
 
-    if (set_tcp_nodelay(client_fd, tcp_nodelay) != 0 ||
+    struct timeval idle_timeout = {CLIENT_IDLE_TIMEOUT_SECONDS, 0};
+
+    if (setsockopt(client_fd, SOL_SOCKET, SO_RCVTIMEO, &idle_timeout,
+                   sizeof(idle_timeout)) != 0 ||
+        setsockopt(client_fd, SOL_SOCKET, SO_SNDTIMEO, &idle_timeout,
+                   sizeof(idle_timeout)) != 0 ||
+        set_tcp_nodelay(client_fd, tcp_nodelay) != 0 ||
         send_server_configuration(client_fd, tcp_nodelay) != 0) {
         goto cleanup;
     }
@@ -82,6 +94,11 @@ serve_client(int client_fd, int tcp_nodelay)
     }
 
 cleanup:
+    if (status != 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) {
+        fprintf(stderr, "server: client idle for %d s, closing connection\n",
+                CLIENT_IDLE_TIMEOUT_SECONDS);
+        errno = ETIMEDOUT;
+    }
     free(frame);
     return status;
 }
@@ -134,10 +151,26 @@ server_run(const char *port, int tcp_nodelay)
         return -1;
     }
 
+    {
+        /* Each client is served by its own child process. SA_NOCLDWAIT lets
+         * the kernel reap finished children so no zombies accumulate. */
+        struct sigaction reap_children = {0};
+
+        reap_children.sa_handler = SIG_DFL;
+        reap_children.sa_flags = SA_NOCLDWAIT;
+        if (sigemptyset(&reap_children.sa_mask) != 0 ||
+            sigaction(SIGCHLD, &reap_children, NULL) != 0) {
+            perror("server: sigaction");
+            (void)close(listen_fd);
+            return -1;
+        }
+    }
+
     printf("tinyping server listening on port %s (TCP_NODELAY %s)\n", port,
            tcp_nodelay ? "enabled" : "disabled");
     fflush(stdout);
     for (;;) {
+        pid_t child;
         int client_fd = accept(listen_fd, NULL, NULL);
         if (client_fd < 0) {
             if (accept_error_is_transient(errno)) {
@@ -150,11 +183,25 @@ server_run(const char *port, int tcp_nodelay)
 
         printf("client connected\n");
         fflush(stdout);
-        if (serve_client(client_fd, tcp_nodelay) != 0) {
-            perror("server: client connection");
-        } else {
-            printf("client disconnected\n");
-            fflush(stdout);
+        child = fork();
+        if (child < 0) {
+            perror("server: fork");
+            (void)close(client_fd);
+            continue;
+        }
+        if (child == 0) {
+            int child_status = EXIT_SUCCESS;
+
+            (void)close(listen_fd);
+            if (serve_client(client_fd, tcp_nodelay) != 0) {
+                perror("server: client connection");
+                child_status = EXIT_FAILURE;
+            } else {
+                printf("client disconnected\n");
+                fflush(stdout);
+            }
+            (void)close(client_fd);
+            _exit(child_status);
         }
         (void)close(client_fd);
     }

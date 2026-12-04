@@ -152,6 +152,24 @@ while ! grep -q "listening on port" "$server_log"; do
     sleep 0.1
 done
 
+# A client that connects and then sends nothing must not block other clients.
+python3 - "$port" <<'PY2' &
+import socket
+import sys
+import time
+
+with socket.create_connection(("127.0.0.1", int(sys.argv[1])), timeout=2):
+    time.sleep(5)
+PY2
+idle_pid=$!
+sleep 0.3
+if ! timeout 4 ./tinyping client 127.0.0.1 "$port" 64 10 >/dev/null; then
+    echo "idle client blocked another client" >&2
+    exit 1
+fi
+kill "$idle_pid" 2>/dev/null || true
+wait "$idle_pid" 2>/dev/null || true
+
 ./tinyping client 127.0.0.1 "$port" 1 4 --nodelay >/dev/null
 ./tinyping client 127.0.0.1 "$port" 1048576 3 --no-nodelay >/dev/null
 ./tinyping client 127.0.0.1 "$port" sweep 2 --nodelay tinyping_sweep.csv \
