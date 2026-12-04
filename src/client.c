@@ -35,7 +35,9 @@ client_run(const char *host, const char *port, size_t message_size,
     int fd = connect_to_host(host, port);
 
     if (fd < 0) {
-        perror("client: connect");
+        if (fd != TINYPING_RESOLVE_FAILED) {
+            perror("client: connect");
+        }
         return -1;
     }
     if (set_tcp_nodelay(fd, tcp_nodelay) != 0) {
@@ -99,19 +101,11 @@ client_sweep(const char *host, const char *port, size_t iterations,
     size_t message_size;
     int status = -1;
 
-    csv = fopen(csv_path, "w");
-    if (csv == NULL) {
-        perror("client: open CSV");
-        return -1;
-    }
-    if (write_csv_header(csv) != 0) {
-        perror("client: write CSV header");
-        goto cleanup;
-    }
-
     fd = connect_to_host(host, port);
     if (fd < 0) {
-        perror("client: connect");
+        if (fd != TINYPING_RESOLVE_FAILED) {
+            perror("client: connect");
+        }
         goto cleanup;
     }
     if (set_tcp_nodelay(fd, tcp_nodelay) != 0) {
@@ -120,6 +114,18 @@ client_sweep(const char *host, const char *port, size_t iterations,
     }
     if (receive_server_configuration(fd, &server_tcp_nodelay) != 0) {
         perror("client: server configuration handshake");
+        goto cleanup;
+    }
+
+    /* Open the CSV only once the server is reachable, so a failed connection
+     * never overwrites results from an earlier run. */
+    csv = fopen(csv_path, "w");
+    if (csv == NULL) {
+        perror("client: open CSV");
+        goto cleanup;
+    }
+    if (write_csv_header(csv) != 0) {
+        perror("client: write CSV header");
         goto cleanup;
     }
 
@@ -152,9 +158,15 @@ cleanup:
         perror("client: close");
         status = -1;
     }
-    if (fclose(csv) != 0) {
-        perror("client: close CSV");
-        status = -1;
+    if (csv != NULL) {
+        if (fclose(csv) != 0) {
+            perror("client: close CSV");
+            status = -1;
+        }
+        /* Do not leave a truncated sweep that looks like valid results. */
+        if (status != 0 && remove(csv_path) == 0) {
+            fprintf(stderr, "client: removed incomplete CSV %s\n", csv_path);
+        }
     }
     return status;
 }

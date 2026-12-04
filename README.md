@@ -123,8 +123,10 @@ Use `--csv <path>` to specify an output path without an iteration argument.
 When using the legacy positional CSV-path form, provide the iteration count
 first. Invalid iteration arguments are rejected, not treated as filenames.
 Conflicting or duplicate TCP_NODELAY options are rejected. The output file is
-overwritten and contains one row for each of the 21 message sizes and these
-columns:
+opened only after the server handshake succeeds, so an unreachable server never
+overwrites earlier results; if the sweep fails part-way, the incomplete file is
+removed. A completed file contains one row for each of the 21 message sizes and
+these columns:
 
 | Column | Meaning |
 | --- | --- |
@@ -201,7 +203,8 @@ disconnect detection, invalid arguments and ports, refused connections, one-byte
 and 1 MiB messages, oversized-frame rejection, endpoint setting handshakes,
 invalid and conflicting sweep options, multiple iterations, and a complete CSV
 sweep. The sanitizer target rebuilds and runs the same tests with
-AddressSanitizer and UndefinedBehaviorSanitizer. If installed, Valgrind can also
+AddressSanitizer and UndefinedBehaviorSanitizer, then cleans up so a later
+`make` does not reuse instrumented binaries for benchmarking. If installed, Valgrind can also
 be used:
 
 ```sh

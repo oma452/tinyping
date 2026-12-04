@@ -26,7 +26,8 @@ test: tinyping tests/test_network
 
 sanitize:
 	$(MAKE) clean
-	$(MAKE) CFLAGS="-std=c11 -Wall -Wextra -Wpedantic -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer" LDFLAGS="-fsanitize=address,undefined" test
+	$(MAKE) CFLAGS="-std=c11 -Wall -Wextra -Wpedantic -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer" LDFLAGS="-fsanitize=address,undefined" test; \
+	status=$$?; $(MAKE) clean; exit $$status
 
 clean:
 	rm -f $(OBJECTS) tinyping tests/test_network

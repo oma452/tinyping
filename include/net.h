@@ -6,6 +6,10 @@
 
 #define TINYPING_MAX_MESSAGE_SIZE (16U * 1024U * 1024U)
 
+/* connect_to_host() returns this after printing the resolver error itself;
+ * any other negative value means errno describes the failure. */
+#define TINYPING_RESOLVE_FAILED (-2)
+
 int send_all(int fd, const void *buffer, size_t length);
 int recv_all(int fd, void *buffer, size_t length);
 int connect_to_host(const char *host, const char *port);

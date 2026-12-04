@@ -27,9 +27,17 @@ exchange_message(int fd, const unsigned char *request_frame,
                  size_t frame_size)
 {
     uint32_t response_header;
+    int receive_result;
 
-    if (send_all(fd, request_frame, frame_size) != 0 ||
-        recv_all(fd, response_frame, frame_size) != 0) {
+    if (send_all(fd, request_frame, frame_size) != 0) {
+        return -1;
+    }
+    receive_result = recv_all(fd, response_frame, frame_size);
+    if (receive_result != 0) {
+        if (receive_result == 1) {
+            /* The server closed the connection before sending a response. */
+            errno = ECONNRESET;
+        }
         return -1;
     }
     memcpy(&response_header, response_frame, sizeof(response_header));
