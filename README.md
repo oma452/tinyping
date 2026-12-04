@@ -241,6 +241,37 @@ full sweep for each setting. It writes these files to `results/`:
 Report results together with `environment.txt`. Runs on loopback only compare
 TCP_NODELAY settings on one machine; they say nothing about a real network.
 
+## Measured results
+
+Measured on 2026-12-04 with `scripts/run_benchmarks.sh` (20,000 measured
+iterations per run, loopback, client and server on the same machine).
+
+| Environment | |
+| --- | --- |
+| CPU | Intel Core i7-7700HQ @ 2.80GHz, 8 logical CPUs |
+| OS | Windows with WSL2, kernel 6.6.87.2-microsoft-standard-WSL2, x86_64 |
+| Compiler | GCC 13.3.0 (Ubuntu 24.04) |
+
+| TCP_NODELAY | Message size | Iterations | Average RTT | Median RTT | P95 RTT | Min RTT | Max RTT | Throughput |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Disabled | 1 B | 20,000 | 0.090283 ms | 0.077416 ms | 0.158167 ms | 0.048076 ms | 0.687850 ms | 0.022136 MB/s |
+| Disabled | 64 B | 20,000 | 0.088759 ms | 0.074763 ms | 0.153585 ms | 0.048614 ms | 11.084230 ms | 1.441071 MB/s |
+| Enabled | 1 B | 20,000 | 0.093375 ms | 0.078928 ms | 0.157657 ms | 0.049205 ms | 12.002762 ms | 0.021402 MB/s |
+| Enabled | 64 B | 20,000 | 0.088464 ms | 0.075943 ms | 0.156299 ms | 0.045689 ms | 0.629333 ms | 1.445737 MB/s |
+
+Observations from this single run:
+
+- Medians differ by less than 2 µs between TCP_NODELAY settings. That fits
+  how the benchmark works: each exchange waits for the full response before
+  sending again, so there is never unacknowledged data for Nagle's algorithm
+  to hold back. A workload that sends several small writes before reading a
+  reply would be needed to show its effect.
+- The two maximum values near 11 to 12 ms are single outliers; the P95 stays
+  near 0.16 ms in every run. They are likely scheduling delays in the WSL2
+  virtual machine or Windows host, but this run does not establish the cause.
+- Repeated runs are needed before treating any difference in this table as
+  real.
+
 ## Future improvements
 
 - Support repeated result files and richer environment metadata.
