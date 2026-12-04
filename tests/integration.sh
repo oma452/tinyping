@@ -8,6 +8,7 @@ port=$((30000 + ($$ % 20000)))
 server_log=$(mktemp)
 invalid_csv_path="${TMPDIR:-/tmp}/tinyping-invalid-iterations-$$"
 kept_csv_path="${TMPDIR:-/tmp}/tinyping-kept-$$.csv"
+single_csv_path="${TMPDIR:-/tmp}/tinyping-single-$$.csv"
 client_log=$(mktemp)
 server_pid=
 
@@ -22,7 +23,7 @@ stop_server() {
 cleanup() {
     stop_server
     rm -f "$server_log" "$client_log" tinyping_sweep.csv "$invalid_csv_path" \
-        "$kept_csv_path"
+        "$kept_csv_path" "$single_csv_path"
 }
 trap cleanup EXIT HUP INT TERM
 
@@ -171,17 +172,36 @@ kill "$idle_pid" 2>/dev/null || true
 wait "$idle_pid" 2>/dev/null || true
 
 ./tinyping client 127.0.0.1 "$port" 1 4 --nodelay >/dev/null
+
+# Single run with split writes and a CSV result file.
+./tinyping client 127.0.0.1 "$port" 64 5 --split-writes --csv \
+    "$single_csv_path" --nodelay >/dev/null
+test "$(wc -l < "$single_csv_path")" -eq 2
+grep -q '^64,5,.*,true,false,true$' "$single_csv_path"
+if ./tinyping client 127.0.0.1 "$port" 64 5 --split-writes --split-writes \
+    2>/dev/null; then
+    echo "duplicate --split-writes unexpectedly succeeded" >&2
+    exit 1
+fi
+if ./tinyping client 127.0.0.1 "$port" 64 5 --bogus 2>/dev/null; then
+    echo "unknown client option unexpectedly succeeded" >&2
+    exit 1
+fi
+./tinyping client 127.0.0.1 "$port" sweep 1 --split-writes --csv \
+    "$single_csv_path" >/dev/null
+test "$(wc -l < "$single_csv_path")" -eq 22
+grep -q '^1048576,1,.*,true$' "$single_csv_path"
 ./tinyping client 127.0.0.1 "$port" 1048576 3 --no-nodelay >/dev/null
 ./tinyping client 127.0.0.1 "$port" sweep 2 --nodelay tinyping_sweep.csv \
     >/dev/null
 test "$(wc -l < tinyping_sweep.csv)" -eq 22
 grep -q '^1,2,' tinyping_sweep.csv
 grep -q '^1048576,2,' tinyping_sweep.csv
-grep -q 'client_tcp_nodelay,server_tcp_nodelay$' tinyping_sweep.csv
-grep -q ',true,false$' tinyping_sweep.csv
+grep -q 'client_tcp_nodelay,server_tcp_nodelay,split_writes$' tinyping_sweep.csv
+grep -q ',true,false,false$' tinyping_sweep.csv
 ./tinyping client 127.0.0.1 "$port" sweep 1 --no-nodelay --csv \
     tinyping_sweep.csv >/dev/null
-grep -q ',false,false$' tinyping_sweep.csv
+grep -q ',false,false,false$' tinyping_sweep.csv
 
 python3 - "$port" <<'PY'
 import socket
@@ -218,6 +238,6 @@ while ! grep -q "listening on port" "$server_log"; do
 done
 ./tinyping client 127.0.0.1 "$port" sweep 1 --no-nodelay --csv \
     tinyping_sweep.csv >/dev/null
-grep -q ',false,true$' tinyping_sweep.csv
+grep -q ',false,true,false$' tinyping_sweep.csv
 
 echo "integration tests passed"

@@ -24,12 +24,21 @@ compare_uint64(const void *left, const void *right)
 static int
 exchange_message(int fd, const unsigned char *request_frame,
                  unsigned char *response_frame, size_t message_size,
-                 size_t frame_size)
+                 size_t frame_size, int split_writes)
 {
     uint32_t response_header;
     int receive_result;
 
-    if (send_all(fd, request_frame, frame_size) != 0) {
+    if (split_writes) {
+        /* Header and payload in two send() calls: the write-write-read
+         * pattern in which Nagle's algorithm can hold back the second
+         * write until the first is acknowledged. */
+        if (send_all(fd, request_frame, FRAME_HEADER_SIZE) != 0 ||
+            send_all(fd, request_frame + FRAME_HEADER_SIZE, message_size) !=
+                0) {
+            return -1;
+        }
+    } else if (send_all(fd, request_frame, frame_size) != 0) {
         return -1;
     }
     receive_result = recv_all(fd, response_frame, frame_size);
@@ -57,7 +66,7 @@ exchange_message(int fd, const unsigned char *request_frame,
 int
 run_benchmark(int fd, size_t message_size, size_t iterations,
               int client_tcp_nodelay, int server_tcp_nodelay,
-              benchmark_result_t *result)
+              int split_writes, benchmark_result_t *result)
 {
     unsigned char *message = NULL;
     unsigned char *response = NULL;
@@ -99,7 +108,8 @@ run_benchmark(int fd, size_t message_size, size_t iterations,
 
     warmup_iterations = iterations < WARMUP_LIMIT ? iterations : WARMUP_LIMIT;
     for (index = 0; index < warmup_iterations; index++) {
-        if (exchange_message(fd, message, response, message_size, frame_size) !=
+        if (exchange_message(fd, message, response, message_size, frame_size,
+                             split_writes) !=
             0) {
             goto cleanup;
         }
@@ -115,7 +125,8 @@ run_benchmark(int fd, size_t message_size, size_t iterations,
         uint64_t end;
 
         if (start == 0 ||
-            exchange_message(fd, message, response, message_size, frame_size) !=
+            exchange_message(fd, message, response, message_size, frame_size,
+                             split_writes) !=
                 0) {
             goto cleanup;
         }
@@ -142,6 +153,7 @@ run_benchmark(int fd, size_t message_size, size_t iterations,
     result->iterations = iterations;
     result->client_tcp_nodelay = client_tcp_nodelay;
     result->server_tcp_nodelay = server_tcp_nodelay;
+    result->split_writes = split_writes;
     result->average_rtt_ms =
         (double)(latency_sum / iterations / 1000000.0L);
     if (iterations % 2 == 0) {
@@ -183,6 +195,9 @@ print_benchmark_result(const benchmark_result_t *result)
            result->client_tcp_nodelay ? "enabled" : "disabled");
     printf("Server TCP_NODELAY:     %s\n",
            result->server_tcp_nodelay ? "enabled" : "disabled");
+    printf("Request writes:         %s\n",
+           result->split_writes ? "split (header, then payload)"
+                                : "single");
     printf("Average RTT:            %.6f ms\n", result->average_rtt_ms);
     printf("Estimated one-way avg:  %.6f ms (average RTT / 2)\n",
            result->average_rtt_ms / 2.0);

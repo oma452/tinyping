@@ -16,6 +16,9 @@ not as a replacement for a production network benchmark suite.
 - **How it is built:** POSIX sockets with length-prefixed framing, handling of
   partial sends and receives, one process per client with idle timeouts, and
   monotonic-clock timing, in about 1,000 lines of dependency-free C11.
+- **Experiments:** repeated trials with 95% confidence intervals for Nagle's
+  algorithm with split writes and for 1 to 8 concurrent clients, on loopback
+  or between two machines.
 - **How it is checked:** unit and end-to-end tests, AddressSanitizer and
   UndefinedBehaviorSanitizer runs, and GitHub Actions CI on every push.
 - **What it found:** on an Intel i7-7700HQ under WSL2, the median loopback RTT
@@ -62,6 +65,8 @@ src/util.c               Numeric parsing and monotonic clock helper
 tests/test_network.c     Partial-transfer and disconnect tests
 tests/integration.sh     End-to-end CLI and localhost tests
 scripts/run_benchmarks.sh  Standard experiments with environment metadata
+scripts/run_study.sh       Repeated Nagle and concurrency experiments
+scripts/analyze_study.py   Confidence intervals, tables, and plots for a study
 scripts/plot_results.py  CSV validation and PNG plots
 Makefile                 Build, test, sanitizer, and cleanup targets
 ```
@@ -104,6 +109,14 @@ iterations. Message sizes must be between 1 byte and 16 MiB; the server rejects
 zero-length and larger incoming frames. The sweep uses powers of two from
 1 byte through 1 MiB. The server accepts a single numeric port from 1 through
 65535.
+
+Optional client flags, in any order after the iteration count:
+
+| Flag | Effect |
+| --- | --- |
+| `--nodelay`, `--no-nodelay` | TCP_NODELAY on the client socket (default off) |
+| `--split-writes` | Send each request as two writes: header, then payload |
+| `--csv <path>` | Also write the result as a one-row CSV file |
 
 ### TCP_NODELAY experiment
 
@@ -158,6 +171,7 @@ these columns:
 | `throughput_mb_s` | Bidirectional application payload throughput in decimal MB/s |
 | `client_tcp_nodelay` | `true` when enabled on the client socket |
 | `server_tcp_nodelay` | `true` when enabled on the accepted server socket |
+| `split_writes` | `true` when requests were sent as two writes |
 
 Generate plots after installing pandas and matplotlib:
 
@@ -222,8 +236,9 @@ make sanitize
 The test target exercises multi-megabyte partial transfers, clean and truncated
 disconnect detection, invalid arguments and ports, refused connections, one-byte
 and 1 MiB messages, oversized-frame rejection, endpoint setting handshakes,
-invalid and conflicting sweep options, multiple iterations, and a complete CSV
-sweep. The sanitizer target rebuilds and runs the same tests with
+invalid and conflicting sweep options, split-write requests, single-run CSV
+output, idle clients alongside active ones, multiple iterations, and a complete
+CSV sweep. The sanitizer target rebuilds and runs the same tests with
 AddressSanitizer and UndefinedBehaviorSanitizer, then cleans up so a later
 `make` does not reuse instrumented binaries for benchmarking. If installed, Valgrind can also
 be used:
@@ -257,6 +272,66 @@ full sweep for each setting. It writes these files to `results/`:
 
 Report results together with `environment.txt`. Runs on loopback only compare
 TCP_NODELAY settings on one machine; they say nothing about a real network.
+
+## Repeated-trial study
+
+`scripts/run_study.sh` runs two experiments several times (10 trials by
+default) so that differences can be judged against run-to-run variation:
+
+```sh
+./scripts/run_study.sh                  # loopback, 10 trials
+./scripts/run_study.sh --trials 20      # more trials, tighter intervals
+python3 scripts/analyze_study.py results/study
+```
+
+The analysis needs only the Python standard library for its tables
+(`results/study/summary.md`); it also draws `nagle.png` and `concurrency.png`
+when matplotlib is installed. Values are reported as the mean across trials
+± the half-width of a 95% Student t confidence interval.
+
+### Nagle's algorithm with split writes
+
+With `--split-writes`, the client sends the 4-byte header and the payload in
+two `send()` calls, then waits for the reply. With TCP_NODELAY off, Nagle's
+algorithm holds the second write until the first is acknowledged, while the
+server delays its ACK because it has nothing to send until the full request
+arrives. Each exchange then stalls until the delayed-ACK timer fires, which is
+roughly 40 ms on Linux. TCP_NODELAY removes the stall. With a single write per
+request, as in the default mode, the setting makes little difference. The
+study compares all four combinations at 64 bytes. Split-write runs use 200
+iterations instead of 2,000 because each stalled exchange is slow.
+
+### Concurrent clients
+
+The study also runs 1, 2, 4, and 8 clients at the same time against the
+forking server, each sending 64-byte messages. It reports the median RTT
+averaged over clients and the total payload throughput, computed as all bytes
+moved divided by the wall-clock time of the batch. Concurrent clients compete
+for the same CPUs as the server, so on one machine the results describe
+contention as much as scaling.
+
+### Two machines
+
+Loopback skips the network card and the wire. To measure a real network, run
+the server on one machine and the study on another:
+
+```sh
+# On machine A (server)
+./tinyping server 5000
+
+# On machine B (client)
+./scripts/run_study.sh --host <machine-A-address> --port 5000
+```
+
+Server-side TCP_NODELAY does not affect these experiments because the server
+answers each request with a single write. Allow the port through any firewall
+on machine A. Under WSL2, the Linux VM sits behind NAT by default, so other
+machines cannot reach a server running inside it. Either use WSL2 mirrored
+networking (`networkingMode=mirrored` under `[wsl2]` in
+`%UserProfile%\.wslconfig`, then `wsl --shutdown`) or run the server on a
+native Linux machine. A WSL2 client can reach other machines without changes.
+Record both machines and the network (for example, Wi-Fi or Ethernet) with
+the results.
 
 ## Measured results
 
@@ -304,8 +379,7 @@ Observations from this single run:
 
 ## Future improvements
 
-- Support repeated result files and richer environment metadata.
-- Add concurrent-client experiments without changing the current baseline.
+- Use an event loop (epoll) server to compare with one process per client.
 - Compare TCP with other transports and integrate with external profiling tools.
 
 ## License

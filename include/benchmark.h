@@ -9,6 +9,7 @@ typedef struct {
     size_t iterations;
     int client_tcp_nodelay;
     int server_tcp_nodelay;
+    int split_writes;
     double average_rtt_ms;
     double median_rtt_ms;
     double p95_rtt_ms;
@@ -19,7 +20,7 @@ typedef struct {
 
 int run_benchmark(int fd, size_t message_size, size_t iterations,
                   int client_tcp_nodelay, int server_tcp_nodelay,
-                  benchmark_result_t *result);
+                  int split_writes, benchmark_result_t *result);
 void print_benchmark_result(const benchmark_result_t *result);
 
 #endif
