@@ -21,9 +21,11 @@ not as a replacement for a production network benchmark suite.
   or between two machines.
 - **How it is checked:** unit and end-to-end tests, AddressSanitizer and
   UndefinedBehaviorSanitizer runs, and GitHub Actions CI on every push.
-- **What it found:** on an Intel i7-7700HQ under WSL2, the median loopback RTT
-  was about 0.075 ms, and TCP_NODELAY made no measurable difference for
-  request/response traffic (see [Measured results](#measured-results)).
+- **What it found:** on an Intel i7-7700HQ under WSL2, splitting each request
+  into two writes raised the median loopback RTT from about 0.08 ms to
+  44.0 ms with Nagle's algorithm on, and TCP_NODELAY removed the stall. With a
+  single write per request the setting made no measurable difference (see
+  [Measured results](#measured-results)).
 
 ## Motivation and objectives
 
@@ -376,6 +378,52 @@ Observations from this single run:
   virtual machine or Windows host, but this run does not establish the cause.
 - Repeated runs are needed before treating any difference in this table as
   real.
+
+### Repeated-trial study
+
+Run on 2026-12-04 with `scripts/run_study.sh` (10 trials, 64-byte messages,
+loopback) on the same i7-7700HQ machine under WSL2. Values are means across
+trials ± the half-width of the 95% confidence interval.
+
+| Request writes | TCP_NODELAY | Trials | Median RTT (ms) | P95 RTT (ms) |
+| --- | --- | ---: | ---: | ---: |
+| single | off | 10 | 0.0780 ± 0.0029 | 0.1563 ± 0.0155 |
+| single | on | 10 | 0.0763 ± 0.0011 | 0.1549 ± 0.0092 |
+| split | off | 10 | 44.000 ± 0.004 | 44.426 ± 0.028 |
+| split | on | 10 | 0.0860 ± 0.0167 | 0.1557 ± 0.0168 |
+
+![Median RTT for single and split writes with TCP_NODELAY off and on](docs/study_nagle.png)
+
+- **Nagle's algorithm plus delayed ACKs:** with split writes and TCP_NODELAY
+  off, every exchange took 44.0 ms, more than 500 times the single-write RTT,
+  with almost no variation between trials. That matches the Linux
+  delayed-ACK timer described in [Nagle's algorithm with split
+  writes](#nagles-algorithm-with-split-writes).
+- **TCP_NODELAY removes the stall:** with it on, split writes ran at
+  0.086 ms, close to the single-write cases.
+- **No effect with single writes:** the 0.078 ms and 0.076 ms medians are
+  within each other's confidence intervals.
+
+| Concurrent clients | Trials | Median RTT per client (ms) | Total throughput (MB/s, wall clock) |
+| ---: | ---: | ---: | ---: |
+| 1 | 10 | 0.0750 ± 0.0011 | 1.34 ± 0.04 |
+| 2 | 10 | 0.0799 ± 0.0010 | 2.62 ± 0.09 |
+| 4 | 10 | 0.1069 ± 0.0020 | 4.08 ± 0.12 |
+| 8 | 10 | 0.0348 ± 0.0004 | 21.35 ± 1.05 |
+
+![Median RTT per client and total throughput for 1 to 8 concurrent clients](docs/study_concurrency.png)
+
+- From 1 to 4 clients, total throughput grew roughly in proportion to the
+  number of clients, while the median RTT per client rose from 0.075 ms to
+  0.107 ms.
+- With 8 clients, the median RTT fell to 0.035 ms, below the single-client
+  value, and total throughput rose to about 16 times the single-client figure.
+  One possible explanation is that 8 busy clients keep the machine's 8
+  logical CPUs from going idle between messages, which avoids wake-up delays
+  in the WSL2 virtual machine. This study does not test that explanation.
+- Wall-clock throughput includes process start-up, connection setup, and
+  warm-up, so it is lower than the rate implied by the RTT alone.
+- A two-machine run is still to be done.
 
 ## Future improvements
 
