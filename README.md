@@ -9,8 +9,8 @@ not as a replacement for a production network benchmark suite.
 
 The project demonstrates POSIX TCP socket programming, stream framing, robust
 partial-transfer handling, monotonic timing, percentile calculations,
-resource cleanup, and repeatable benchmark sweeps. It deliberately uses a
-single client connection and no threads so that the measurements and code
+resource cleanup, and repeatable benchmark sweeps. Each client uses a
+single connection and no threads so that the measurements and code
 remain straightforward to inspect.
 
 ## Architecture
@@ -28,8 +28,9 @@ greeting. Results therefore report the actual settings on both sockets.
 The client performs up to 100 warm-up exchanges (capped at the requested
 iteration count), then times each measured round trip with
 `clock_gettime(CLOCK_MONOTONIC)`. Warm-up exchanges are excluded from all
-reported metrics. The server handles clients sequentially and continues
-accepting connections after a client disconnects.
+reported metrics. The server forks one child process per accepted client, so a
+slow or idle client cannot block other clients. A client that sends or reads
+nothing for 60 seconds is disconnected.
 
 ### Directory structure
 
@@ -43,6 +44,7 @@ src/benchmark.c          Warm-up, timing, statistics, and output
 src/util.c               Numeric parsing and monotonic clock helper
 tests/test_network.c     Partial-transfer and disconnect tests
 tests/integration.sh     End-to-end CLI and localhost tests
+scripts/run_benchmarks.sh  Standard experiments with environment metadata
 scripts/plot_results.py  CSV validation and PNG plots
 Makefile                 Build, test, sanitizer, and cleanup targets
 ```
@@ -184,8 +186,10 @@ can also affect results.
 
 The client times complete request/response exchanges, including the framed
 protocol and userspace socket calls. Throughput is application payload
-throughput rather than wire throughput. The benchmark is single-client and
-single-threaded; it does not measure concurrent-client scaling.
+throughput rather than wire throughput. Each client measures one connection
+from a single thread. The server can serve several clients at once, but running
+clients concurrently on one machine makes them compete for CPU, so it does not
+measure concurrent-client scaling.
 One-way latency is estimated as half the RTT and assumes a symmetric path;
 asymmetric forward and return paths make this estimate inaccurate. The client
 and server must use compatible tinyping versions because the server sends the
@@ -214,29 +218,28 @@ valgrind --leak-check=full --error-exitcode=1 ./tinyping client localhost 5000 6
 GitHub Actions runs a Linux/GCC build with the project's warning flags,
 `make test`, and the sanitizer target on pushes and pull requests.
 
-## Verified localhost results
+## Running the experiments
 
-Measured on 2026-12-04 in the available Linux container. These are illustrative
-observations from this environment, not portable performance claims.
+Results depend heavily on the machine, so none are committed here. To produce
+them on your own Linux machine (or WSL on Windows), run:
 
-| TCP_NODELAY | Message size | Iterations | Average RTT | Median RTT | P95 RTT | Min RTT | Max RTT | Throughput |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| Disabled | 1 B | 20,000 | 0.026548 ms | 0.027060 ms | 0.035523 ms | 0.014651 ms | 1.656285 ms | 0.075237 MB/s |
-| Enabled | 1 B | 20,000 | 0.028349 ms | 0.028242 ms | 0.037085 ms | 0.014662 ms | 1.891535 ms | 0.070459 MB/s |
-| Disabled | 64 B | 20,000 | 0.037042 ms | 0.035793 ms | 0.037767 ms | 0.025838 ms | 2.332151 ms | 3.452332 MB/s |
-| Enabled | 64 B | 20,000 | 0.035015 ms | 0.035232 ms | 0.036885 ms | 0.013710 ms | 0.589477 ms | 3.651854 MB/s |
+```sh
+./scripts/run_benchmarks.sh            # port 5000, 20,000 iterations
+./scripts/run_benchmarks.sh 5050 50000 # custom port and iteration count
+```
 
-A separate sweep tested powers of two from 1 byte to 1 MiB, with 250 measured
-iterations per size and up to 100 warm-up exchanges per size. It measured
-0.036832 ms average RTT at 1 byte and 0.636806 ms at 1 MiB with TCP_NODELAY
-disabled. The environment reported Linux 6.12.115, x86_64, GCC 13.3.0, an AMD
-EPYC 9V74 CPU model, and two online processors. The latency and throughput plots
-were generated from this sweep as `results/localhost_latency.png` and
-`results/localhost_throughput.png`; generated result files are excluded from
-version control.
+The script rebuilds `tinyping`, starts the server itself, and compares
+TCP_NODELAY disabled and enabled at 1-byte and 64-byte messages, then runs a
+full sweep for each setting. It writes these files to `results/`:
 
-No separate remote host was available, so these runs compare TCP_NODELAY
-settings on loopback only. They do not provide a remote-network comparison.
+- `environment.txt`: date, kernel, compiler, CPU model, CPU count, and whether
+  it ran under WSL
+- `summary.md`: a Markdown results table ready to paste into this README
+- `sweep_nodelay_off.csv` and `sweep_nodelay_on.csv`: inputs for
+  `scripts/plot_results.py`
+
+Report results together with `environment.txt`. Runs on loopback only compare
+TCP_NODELAY settings on one machine; they say nothing about a real network.
 
 ## Future improvements
 
